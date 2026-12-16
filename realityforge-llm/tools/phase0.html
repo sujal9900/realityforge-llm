@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RealityForge Phase 0</title>
+<style>
+  :root { --bg:#111418; --fg:#e8eaed; --muted:#9aa0a6; --card:#1b2027; --yes:#3ddc84; --no:#ff6b6b; --part:#f4c542; --line:#2c333d; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px 16px; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:860px; margin:0 auto; }
+  h1 { font-size:1.5rem; margin:0 0 4px; }
+  p { color:var(--muted); margin:4px 0 16px; }
+  .buttons { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+  button { font:inherit; padding:12px 18px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:#2b5cff; border-color:#2b5cff; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:.85rem; }
+  td.s { width:70px; font-weight:600; }
+  .yes { color:var(--yes); } .no { color:var(--no); } .partial { color:var(--part); } .info { color:var(--muted); }
+  #status { margin:8px 0; min-height:1.5em; color:var(--part); }
+  textarea { width:100%; height:160px; margin-top:16px; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:8px; font:12px/1.4 ui-monospace, monospace; padding:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RealityForge: Phase 0 capability check</h1>
+  <p>Open this page in Chrome from its https:// address (not a downloaded file). Run step 1, then 2, then 3. In step 3, sweep the phone slowly over a desk or floor in good light; the live readout shows what it detects. Then copy the report.</p>
+
+  <div class="buttons">
+    <button id="btnBasic" class="primary">1. Browser + WebGPU checks</button>
+    <button id="btnCam">2. Camera test (getUserMedia)</button>
+    <button id="btnXR" disabled>3. Start AR test (30 s)</button>
+    <button id="btnCopy">Copy report</button>
+  </div>
+  <div id="status"></div>
+
+  <table>
+    <thead><tr><th>Status</th><th>Check</th><th>Detail</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <textarea id="report" readonly placeholder="Report appears here"></textarea>
+</main>
+
+<div id="overlay" style="display:none">
+  <div id="live">Starting…</div>
+  <button id="btnStop">Stop test</button>
+</div>
+<style>
+  #overlay { position:fixed; inset:0; background:transparent; pointer-events:none; }
+  #live { position:absolute; top:16px; left:16px; right:16px; padding:10px 12px; border-radius:8px; background:rgba(0,0,0,.65); color:#fff; font:14px/1.4 system-ui, sans-serif; white-space:pre-line; }
+  #btnStop { position:absolute; bottom:24px; left:50%; transform:translateX(-50%); pointer-events:auto; }
+</style>
+
+<script type="module">
+const rows = document.getElementById('rows');
+const statusEl = document.getElementById('status');
+const reportEl = document.getElementById('report');
+const results = new Map();
+
+function set(key, status, detail = '') {
+  results.set(key, { status, detail: String(detail) });
+  render();
+}
+function render() {
+  rows.innerHTML = '';
+  for (const [key, { status, detail }] of results) {
+    const tr = document.createElement('tr');
+    const label = { yes: 'YES', no: 'NO', partial: 'PART', info: 'INFO' }[status] || status;
+    tr.innerHTML = `<td class="s ${status}">${label}</td><td></td><td></td>`;
+    tr.children[1].textContent = key;
+    tr.children[2].textContent = detail;
+    rows.appendChild(tr);
+  }
+  const obj = { generated: new Date().toISOString(), userAgent: navigator.userAgent, results: Object.fromEntries(results) };
+  reportEl.value = JSON.stringify(obj, null, 2);
+}
+const say = (t) => { statusEl.textContent = t; };
+
+// ---------- Step 1: browser + WebGPU ----------
+async function basicChecks() {
+  say('Running browser checks…');
+  set('User agent', 'info', navigator.userAgent);
+  set('Secure context (HTTPS)', window.isSecureContext ? 'yes' : 'no',
+      window.isSecureContext ? 'OK' : 'WebXR and camera need HTTPS or localhost');
+
+  // WebXR
+  if (!('xr' in navigator)) {
+    set('WebXR (navigator.xr)', 'no', 'Not available in this browser');
+  } else {
+    set('WebXR (navigator.xr)', 'yes', 'Present');
+    for (const mode of ['immersive-ar', 'immersive-vr']) {
+      try {
+        const ok = await navigator.xr.isSessionSupported(mode);
+        set(`Session: ${mode}`, ok ? 'yes' : 'no', ok ? 'Supported' : 'Not supported');
+        if (mode === 'immersive-ar' && ok) document.getElementById('btnXR').disabled = false;
+      } catch (e) { set(`Session: ${mode}`, 'no', e.message); }
+    }
+  }
+  set('XRWebGLBinding (needed for XR camera image)', typeof XRWebGLBinding !== 'undefined' ? 'yes' : 'no', '');
+  set('XRGPUBinding (WebGPU inside WebXR)', typeof XRGPUBinding !== 'undefined' ? 'yes' : 'no',
+      typeof XRGPUBinding !== 'undefined' ? 'API present; real test comes later' : 'Plan for WebGL rendering in XR, WebGPU compute may still work');
+
+  // WebGL2
+  const gl2 = document.createElement('canvas').getContext('webgl2');
+  set('WebGL2', gl2 ? 'yes' : 'no', gl2 ? (gl2.getParameter(gl2.VERSION) || '') : '');
+
+  // WebGPU
+  await webgpuCheck();
+  say('Step 1 done.');
+}
+
+async function webgpuCheck() {
+  if (!('gpu' in navigator)) { set('WebGPU (navigator.gpu)', 'no', 'Not available'); return; }
+  set('WebGPU (navigator.gpu)', 'yes', 'Present');
+  let adapter;
+  try { adapter = await navigator.gpu.requestAdapter(); } catch (e) { set('WebGPU adapter', 'no', e.message); return; }
+  if (!adapter) { set('WebGPU adapter', 'no', 'requestAdapter returned null'); return; }
+  let info = adapter.info;
+  if (!info && adapter.requestAdapterInfo) { try { info = await adapter.requestAdapterInfo(); } catch {} }
+  set('WebGPU adapter', 'yes', info ? `${info.vendor || ''} ${info.architecture || ''} ${info.description || ''}`.trim() || 'OK' : 'OK');
+  const L = adapter.limits;
+  set('WebGPU limits', 'info',
+      `maxComputeWorkgroupSizeX=${L.maxComputeWorkgroupSizeX}, maxComputeInvocationsPerWorkgroup=${L.maxComputeInvocationsPerWorkgroup}, maxStorageBufferBindingSize=${(L.maxStorageBufferBindingSize/1048576).toFixed(0)} MB`);
+
+  // xrCompatible adapter (WebGPU-WebXR proposal); ignored if unsupported
+  try {
+    const xa = await navigator.gpu.requestAdapter({ xrCompatible: true });
+    set('WebGPU adapter with xrCompatible', 'info', xa ? 'Returned an adapter (flag may be ignored)' : 'null');
+  } catch (e) { set('WebGPU adapter with xrCompatible', 'info', e.message); }
+
+  // Real compute test: double 1M floats, verify, time it
+  try {
+    const device = await adapter.requestDevice();
+    const N = 1 << 20;
+    const input = new Float32Array(N);
+    for (let i = 0; i < N; i++) input[i] = i;
+    const buf = device.createBuffer({ size: input.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buf, 0, input);
+    const read = device.createBuffer({ size: input.byteLength, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const module = device.createShaderModule({ code: `
+      @group(0) @binding(0) var<storage, read_write> data: array<f32>;
+      @compute @workgroup_size(64)
+      fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+        if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] * 2.0; }
+      }` });
+    const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    const bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }] });
+    const t0 = performance.now();
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(pipeline); pass.setBindGroup(0, bind);
+    pass.dispatchWorkgroups(Math.ceil(N / 64));
+    pass.end();
+    enc.copyBufferToBuffer(buf, 0, read, 0, input.byteLength);
+    device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const ms = performance.now() - t0;
+    const out = new Float32Array(read.getMappedRange().slice(0));
+    read.unmap();
+    let ok = true;
+    for (const i of [0, 1, 12345, N - 1]) if (out[i] !== input[i] * 2) ok = false;
+    set('WebGPU compute shader (1M floats)', ok ? 'yes' : 'no',
+        ok ? `Correct. Round trip incl. readback: ${ms.toFixed(1)} ms` : 'Wrong results');
+  } catch (e) { set('WebGPU compute shader (1M floats)', 'no', e.message); }
+}
+
+// ---------- Step 2: camera via getUserMedia ----------
+async function cameraCheck() {
+  if (!navigator.mediaDevices?.getUserMedia) { set('getUserMedia camera', 'no', 'API missing'); say(''); return; }
+  const timeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000} s`)), ms))]);
+  try {
+    if (navigator.permissions?.query) {
+      try { const p = await navigator.permissions.query({ name: 'camera' }); set('Camera permission state', 'info', p.state); } catch {}
+    }
+    say('Stage 1/3: waiting for camera permission. Look for a prompt at the bottom of the screen and tap Allow.');
+    const stream = await timeout(navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }), 20000, 'Permission / camera start');
+    const track = stream.getVideoTracks()[0];
+    const s = track.getSettings();
+    say('Stage 2/3: starting video preview…');
+    const video = document.createElement('video');
+    video.muted = true; video.playsInline = true; video.autoplay = true; video.srcObject = stream;
+    video.style.cssText = 'width:240px;border-radius:8px;margin-top:8px;display:block';
+    statusEl.after(video);
+    await timeout(new Promise(r => { if (video.readyState >= 2) r(); else video.onloadeddata = r; }), 10000, 'Video start');
+    try { await video.play(); } catch {}
+    say('Stage 3/3: reading pixels…');
+    await new Promise(r => setTimeout(r, 500));
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(video, 0, 0);
+    const px = ctx.getImageData(0, 0, Math.min(64, c.width), Math.min(64, c.height)).data;
+    let sum = 0; for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+    set('getUserMedia camera', sum > 0 ? 'yes' : 'partial',
+        `${track.label || 'camera'} ${c.width}x${c.height} @ ${s.frameRate ? Math.round(s.frameRate) : '?'} fps; pixels ${sum > 0 ? 'readable' : 'all black'}`);
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    set('Video devices', 'info', devices.filter(d => d.kind === 'videoinput').map(d => d.label || '(unnamed)').join(' | '));
+    stream.getTracks().forEach(t => t.stop());
+    video.remove();
+    say('Step 2 done.');
+  } catch (e) { set('getUserMedia camera', 'no', `${e.name}: ${e.message}`); say(''); }
+}
+
+// ---------- Step 3: immersive AR session ----------
+async function xrCheck() {
+  const wanted = ['local-floor', 'hit-test', 'plane-detection', 'mesh-detection', 'anchors',
+                  'depth-sensing', 'hand-tracking', 'camera-access', 'light-estimation'];
+  const overlay = document.getElementById('overlay');
+  const live = document.getElementById('live');
+  overlay.style.display = 'block';
+  const base = { optionalFeatures: [...wanted, 'dom-overlay'], domOverlay: { root: overlay },
+                 depthSensing: { usagePreference: ['cpu-optimized', 'gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] } };
+  let session;
+  try { session = await navigator.xr.requestSession('immersive-ar', base); }
+  catch (e) {
+    try { session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor', 'hit-test', 'plane-detection', 'camera-access', 'dom-overlay'], domOverlay: { root: overlay } }); }
+    catch (e2) { overlay.style.display = 'none'; set('AR session start', 'no', `${e2.name}: ${e2.message}`); return; }
+  }
+  document.getElementById('btnStop').onclick = () => session.end();
+  session.addEventListener('end', () => { overlay.style.display = 'none'; }, { once: true });
+  set('AR session start', 'yes', 'Started');
+  say('In AR: look at a desk/table and move your head slowly…');
+
+  const enabled = session.enabledFeatures ? Array.from(session.enabledFeatures) : null;
+  if (enabled) {
+    for (const f of wanted) set(`XR feature: ${f}`, enabled.includes(f) ? 'yes' : 'no', '');
+  } else {
+    set('XR enabledFeatures', 'info', 'Browser does not report enabled features; see per-frame results below');
+  }
+
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { xrCompatible: true });
+  await session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+  let ref, refType = 'local-floor';
+  try { ref = await session.requestReferenceSpace('local-floor'); }
+  catch { refType = 'local'; ref = await session.requestReferenceSpace('local'); }
+  set('Reference space', 'info', refType);
+  const viewer = await session.requestReferenceSpace('viewer');
+
+  let hitSource = null;
+  try { hitSource = await session.requestHitTestSource({ space: viewer }); } catch (e) { set('Hit-test source', 'no', e.message); }
+
+  const binding = typeof XRWebGLBinding !== 'undefined' ? new XRWebGLBinding(session, gl) : null;
+  const st = { frames: 0, t0: 0, maxPlanes: 0, horizPlanes: 0, maxMeshes: 0, hits: 0, cam: null, camPixels: null,
+               depth: null, hands: 0, planeError: null };
+
+  await new Promise((resolve) => {
+    const onFrame = (time, frame) => {
+      if (!st.t0) st.t0 = time;
+      st.frames++;
+      const layer = session.renderState.baseLayer;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+
+      const pose = frame.getViewerPose(ref);
+      // planes
+      try {
+        if (frame.detectedPlanes) {
+          st.maxPlanes = Math.max(st.maxPlanes, frame.detectedPlanes.size);
+          let h = 0; for (const p of frame.detectedPlanes) if (p.orientation === 'horizontal') h++;
+          st.horizPlanes = Math.max(st.horizPlanes, h);
+        }
+        if (frame.detectedMeshes) st.maxMeshes = Math.max(st.maxMeshes, frame.detectedMeshes.size);
+      } catch (e) { st.planeError = e.message; }
+      // hit test
+      if (hitSource) { try { if (frame.getHitTestResults(hitSource).length) st.hits++; } catch {} }
+      // hands
+      let hands = 0; for (const src of session.inputSources) if (src.hand) hands++;
+      st.hands = Math.max(st.hands, hands);
+
+      if (pose) for (const view of pose.views) {
+        // raw camera access
+        if (view.camera && !st.cam) {
+          st.cam = `${view.camera.width}x${view.camera.height}`;
+          if (binding && binding.getCameraImage) {
+            try {
+              const tex = binding.getCameraImage(view.camera);
+              if (tex) {
+                const fb = gl.createFramebuffer();
+                gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+                gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+                if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+                  const px = new Uint8Array(16 * 16 * 4);
+                  gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                  st.camPixels = px.some(v => v > 0) ? 'readable' : 'all zero';
+                } else st.camPixels = 'texture not readable via framebuffer';
+                gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+                gl.deleteFramebuffer(fb);
+              } else st.camPixels = 'getCameraImage returned null';
+            } catch (e) { st.camPixels = `error: ${e.message}`; }
+          }
+        }
+        // CPU depth
+        if (!st.depth && frame.getDepthInformation) {
+          try { const d = frame.getDepthInformation(view); if (d) st.depth = `${d.width}x${d.height} (CPU)`; } catch {}
+        }
+      }
+
+      st.last = time;
+      if (st.frames % 10 === 0) {
+        const left = Math.max(0, 30 - (time - st.t0) / 1000).toFixed(0);
+        live.textContent =
+          `Move the phone slowly over a textured desk or floor (${left} s left)\n` +
+          `Planes: ${st.maxPlanes} (${st.horizPlanes} horizontal)   Hit-test hits: ${st.hits}\n` +
+          `Camera image: ${st.cam ? st.cam + ', ' + (st.camPixels || '') : 'not yet'}   Depth: ${st.depth || 'not yet'}`;
+      }
+      if (time - st.t0 > 30000) { session.end(); return; }
+      session.requestAnimationFrame(onFrame);
+    };
+    session.addEventListener('end', resolve, { once: true });
+    session.requestAnimationFrame(onFrame);
+  });
+
+  const secs = Math.max(0.001, ((st.last || 0) - st.t0) / 1000);
+  set('XR frame rate (empty scene)', 'info', `${st.frames} frames in ${secs.toFixed(1)} s ≈ ${(st.frames / secs).toFixed(0)} fps`);
+  set('Plane detection', st.maxPlanes ? 'yes' : 'no',
+      st.planeError ? st.planeError : `max ${st.maxPlanes} planes (${st.horizPlanes} horizontal)${st.maxPlanes ? '' : '. Needs more movement, light and surface texture'}`);
+  set('Mesh detection', st.maxMeshes ? 'yes' : 'no', `max ${st.maxMeshes} meshes`);
+  set('Hit test', st.hits ? 'yes' : 'no', `hits on ${st.hits} of ${st.frames} frames`);
+  set('Raw camera image inside XR', st.cam ? (st.camPixels === 'readable' ? 'yes' : 'partial') : 'no',
+      st.cam ? `camera ${st.cam}; pixels: ${st.camPixels || 'not tested'}` : 'No view.camera. Fallback: getUserMedia (step 2) or photo-based classification');
+  set('Depth sensing (CPU)', st.depth ? 'yes' : 'no', st.depth || 'Not available as CPU depth');
+  set('Tracked hands', st.hands ? 'yes' : 'info', st.hands ? `${st.hands} hand(s) seen` : 'None seen (use controllers or show hands)');
+  say('All steps done. Copy the report and send it to Claude.');
+}
+
+document.getElementById('btnBasic').onclick = basicChecks;
+document.getElementById('btnCam').onclick = cameraCheck;
+document.getElementById('btnXR').onclick = () => xrCheck().catch(e => set('AR test error', 'no', e.message));
+document.getElementById('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(reportEl.value); say('Copied.'); }
+  catch { reportEl.select(); say('Clipboard blocked: the report text is selected, copy it manually.'); }
+};
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RealityForge LLM</title>
+
+  <!-- Import map: tells the browser where each library lives, so our code can write
+       import * as THREE from 'three'; without any build tools. -->
+  <script type="importmap">
+    { "imports": {
+        "three":  "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "fflate": "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"
+    } }
+  </script>
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #111418; color: #e8eaed; font: 16px/1.5 system-ui, sans-serif; }
+    canvas { display: block; }
+    /* The overlay stays visible during AR (WebXR "dom-overlay" feature). */
+    #overlay { position: fixed; inset: 0; pointer-events: none; }
+    .panel { position: absolute; left: 16px; right: 16px; padding: 10px 12px;
+             border-radius: 8px; background: rgba(0,0,0,.6); }
+    #status { top: 16px; }
+    #collectPanel { top: 84px; display: flex; gap: 10px; align-items: center; pointer-events: auto; }
+    #collectPanel select { font: inherit; padding: 6px; border-radius: 6px; }
+    #counts { font-size: 13px; color: #c9ced6; flex: 1; }
+    #lastCrop { width: 72px; height: 72px; border-radius: 6px; object-fit: cover; background: #222; }
+    #setupPanel { top: 84px; pointer-events: auto; }
+    #setupPanel label { display: block; font-size: 14px; color: #c9ced6; }
+    #setupPanel input { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; border-radius: 6px;
+                        border: 1px solid #3c4350; background: #1b2027; color: #e8eaed; margin: 4px 0 10px; }
+    #setupPanel label.check { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+    #setupPanel label.check input { width: auto; margin: 0; }
+    #setupPanel .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+    /* Bottom row of buttons, centred. */
+    #controls { position: absolute; bottom: 32px; left: 0; right: 0;
+                display: flex; justify-content: center; gap: 12px; }
+    #overlay button { pointer-events: auto; font: inherit; padding: 14px 28px;
+                      border: 0; border-radius: 10px; background: #2b5cff; color: #fff; }
+    #overlay button.secondary { background: #3c4350; }
+    #overlay button.small { padding: 8px 14px; font-size: 14px; }
+    #overlay button:disabled { opacity: .4; }
+    #overlay [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="overlay">
+    <div id="status" class="panel">Loading…</div>
+
+    <!-- Shown before AR: room name + dataset tools -->
+    <div id="setupPanel" class="panel">
+      <label for="apiKey">Gemini API key (stored only on this phone)</label>
+      <input id="apiKey" type="password" placeholder="paste your key" autocomplete="off">
+      <div class="row" style="align-items:center; margin: 0 0 10px;">
+        <select id="model" style="flex:1; font:inherit; padding:6px; border-radius:6px;"><option value="">(load models)</option></select>
+        <button id="loadModelsBtn" class="secondary small">Load models</button>
+      </div>
+      <label class="check"><input id="saveLlm" type="checkbox"> Also save identified crops to the dataset</label>
+      <label for="room">Room name (for the dataset, e.g. hostel_room, library)</label>
+      <input id="room" type="text" placeholder="room name">
+      <div id="datasetInfo">Dataset: 0 samples</div>
+      <div class="row">
+        <button id="downloadBtn" class="secondary small">Download dataset (ZIP)</button>
+        <button id="deleteBtn" class="secondary small">Delete dataset</button>
+      </div>
+    </div>
+
+    <!-- Shown during AR: what a tap does + collection progress -->
+    <div id="collectPanel" class="panel" hidden>
+      <select id="mode"></select>
+      <div id="counts"></div>
+      <img id="lastCrop" alt="">
+    </div>
+
+    <div id="controls">
+      <button id="startBtn" disabled>Start AR</button>
+      <button id="clearBtn" class="secondary" hidden>Clear</button>
+      <button id="stopBtn" hidden>Stop AR</button>
+    </div>
+  </div>
+
+  <!-- type="module" lets main.js use import/export. -->
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
