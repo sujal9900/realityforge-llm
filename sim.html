@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RealityForge Particles</title>
+  <script type="importmap">
+    { "imports": {
+        "three":         "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #111418; color: #e8eaed; font: 15px/1.4 system-ui, sans-serif; }
+    canvas { display: block; touch-action: none; }
+    #panel { position: fixed; top: 12px; left: 12px; width: 250px; box-sizing: border-box; padding: 12px; border-radius: 10px; background: rgba(0,0,0,.65); }
+    #panel label { display: flex; justify-content: space-between; margin-top: 8px; }
+    #panel input, #panel select, #panel button { width: 100%; box-sizing: border-box; font: inherit; }
+    #panel select { padding: 5px; border-radius: 6px; }
+    #panel button { margin-top: 12px; padding: 10px; border: 0; border-radius: 8px; background: #2b5cff; color: #fff; }
+    #stats { position: fixed; bottom: 12px; left: 12px; right: 12px; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <label for="material">Material</label>
+    <select id="material"></select>
+    <label for="friction">Friction <span id="frictionVal"></span></label>
+    <input id="friction" type="range" min="0" max="1" step="0.01">
+    <label for="restitution">Bounce <span id="restitutionVal"></span></label>
+    <input id="restitution" type="range" min="0" max="1" step="0.01">
+    <label for="damping">Damping <span id="dampingVal"></span></label>
+    <input id="damping" type="range" min="0" max="1" step="0.01">
+    <label for="count">Particles</label>
+    <select id="count">
+      <option value="10000">10,000</option>
+      <option value="50000" selected>50,000</option>
+      <option value="100000">100,000</option>
+      <option value="200000">200,000</option>
+    </select>
+    <button id="pour">Pour again</button>
+  </div>
+  <div id="stats">Starting…</div>
+  <script type="module" src="src/simMain.js"></script>
+</body>
+</html>
