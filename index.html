@@ -33,6 +33,8 @@
     #setupPanel label.check { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
     #setupPanel label.check input { width: auto; margin: 0; }
     #setupPanel .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+    #perf { position: absolute; bottom: 96px; left: 0; right: 0; text-align: center; font-size: 13px;
+            text-shadow: 0 0 4px #000; font-variant-numeric: tabular-nums; }
     /* Bottom row of buttons, centred. */
     #controls { position: absolute; bottom: 32px; left: 0; right: 0;
                 display: flex; justify-content: center; gap: 12px; }
@@ -73,6 +75,7 @@
       <img id="lastCrop" alt="">
     </div>
 
+    <div id="perf" hidden></div>
     <div id="controls">
       <button id="startBtn" disabled>Start AR</button>
       <button id="clearBtn" class="secondary" hidden>Clear</button>
@@ -81,6 +84,8 @@
   </div>
 
   <!-- type="module" lets main.js use import/export. -->
-  <script type="module" src="src/main.js"></script>
+  <!-- onerror runs if this file, or any file it imports, cannot be loaded. -->
+  <script type="module" src="src/main.js"
+    onerror="document.getElementById('status').textContent = 'A file could not be loaded. Check the file names and folders in the repo.'"></script>
 </body>
 </html>

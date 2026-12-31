@@ -108,7 +108,10 @@ export class CameraCapture {
     }
 
     // We changed WebGL state behind Three.js's back: tell it to forget its cached state.
+    // Then point it back at the AR view, or this one frame would be drawn in the wrong place.
+    const target = this.renderer.getRenderTarget();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.renderer.resetState();
+    this.renderer.setRenderTarget(target);
   }
 }

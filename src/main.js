@@ -1,5 +1,6 @@
 // main.js — the entry point. Sets up Three.js, starts AR, tracks planes, and handles taps.
-// A tap can: identify the surface material with an LLM, place a cube, or save a labelled crop.
+// A tap can: identify the surface material with an LLM, set it by hand, pour particles,
+// place a cube, or save a labelled crop.
 import * as THREE from 'three';
 import { isARSupported, startARSession } from './xr/session.js';
 import { PlaneTracker } from './xr/planes.js';
@@ -10,6 +11,8 @@ import { LABELS, addSample, countByLabel, exportZip, clearSamples } from './data
 import { listModels, pickDefaultModel, classifyWithLLM } from './ml/llmClassifier.js';
 import { getMaterial } from './physics/materials.js';
 import { makeLabel } from './render/label.js';
+import { ParticleSimulator } from './sim/simulator.js';
+import { ParticleRenderer } from './render/particles.js';
 
 // ---------- 1. HTML elements ----------
 const overlay      = document.getElementById('overlay');
@@ -30,6 +33,7 @@ const apiKeyInput  = document.getElementById('apiKey');
 const modelSelect  = document.getElementById('model');
 const loadModelsBtn = document.getElementById('loadModelsBtn');
 const saveLlmBox   = document.getElementById('saveLlm');
+const perfEl       = document.getElementById('perf');
 
 // A tap on our on-screen controls should NOT also count as a tap on the world behind them.
 // 'beforexrselect' fires before the XR 'select' event and bubbles up the page, so one
@@ -38,10 +42,18 @@ for (const el of [document.getElementById('controls'), collectPanel]) {
   el.addEventListener('beforexrselect', (e) => e.preventDefault());
 }
 
-// Fill the mode dropdown: "Identify", "Place cubes", plus one "Collect: <label>" per material.
+// Fill the mode dropdown. Values are 'action' or 'action:label', for example 'set:wood'.
 modeSelect.add(new Option('Identify material (LLM)', 'identify'));
+modeSelect.add(new Option('Pour particles', 'pour'));
 modeSelect.add(new Option('Place cubes', 'place'));
-for (const label of LABELS) modeSelect.add(new Option(`Collect: ${label}`, label));
+for (const [action, title] of [['set', 'Set material by hand'], ['collect', 'Collect training photos']]) {
+  const group = document.createElement('optgroup');
+  group.label = title;
+  for (const label of LABELS) {
+    group.append(new Option(`${action === 'set' ? 'Set' : 'Collect'}: ${label}`, `${action}:${label}`));
+  }
+  modeSelect.append(group);
+}
 
 // Remember the room name between visits (convenience only; ignore storage errors).
 try { roomInput.value = localStorage.getItem('rf_room') || ''; } catch {}
@@ -126,6 +138,38 @@ const planes = new PlaneTracker(scene);
 const capture = new CameraCapture(renderer);
 const CROP_PX = 256;   // size of each saved square crop, in camera pixels
 
+// ---------- Particles ----------
+const PARTICLE_COUNT = 10000;    // raise this if your phone still runs smoothly
+const POUR_HEIGHT = 0.4;         // metres above the tapped point
+const particles = new ParticleRenderer(scene);
+let sim = null;                  // created on page load, stays null if WebGPU is unavailable
+let simError = 'still loading';
+
+async function setUpParticles() {
+  try {
+    sim = await ParticleSimulator.create(PARTICLE_COUNT);
+    sim.device.lost.then((info) => { sim = null; simError = 'GPU connection lost: ' + info.message; });
+  } catch (err) {
+    simError = err.message;
+  }
+}
+
+function pourParticles(hit, direction) {
+  if (!sim) { statusEl.textContent = 'Particles are not available: ' + simError; return; }
+  const label = planes.getMaterial(hit.plane)?.label;
+  const m = getMaterial(label);
+
+  // Give the stream a sideways push away from you, so sliding and friction are visible.
+  const push = new THREE.Vector3(direction.x, 0, direction.z);
+  if (push.lengthSq() > 1e-6) push.normalize().multiplyScalar(0.4);
+
+  // Start slightly off the surface, so that pouring next to a wall works too.
+  const start = hit.point.clone().addScaledVector(hit.normal, 0.05);
+  sim.pour({ x: start.x, y: start.y + POUR_HEIGHT, z: start.z, vx: push.x, vz: push.z });
+  statusEl.textContent = (label ? `Pouring on ${label}: ` : 'Pouring. No material set yet, using default values: ') +
+    `friction ${m.friction}, bounce ${m.restitution}, damping ${m.damping}`;
+}
+
 // ---------- 5. Dataset helpers ----------
 async function refreshCounts() {
   const counts = await countByLabel();
@@ -164,7 +208,8 @@ startBtn.onclick = async () => {
     stopBtn.hidden = false;
     clearBtn.hidden = false;
     collectPanel.hidden = false;
-    statusEl.textContent = 'Move the phone slowly over the desk or floor until outlines appear.';
+    perfEl.hidden = false;
+    statusEl.textContent = 'Move the phone slowly over the desk or floor until shaded areas appear.';
 
     session.addEventListener('end', () => {
       startBtn.hidden = false;
@@ -172,7 +217,9 @@ startBtn.onclick = async () => {
       stopBtn.hidden = true;
       clearBtn.hidden = true;
       collectPanel.hidden = true;
+      perfEl.hidden = true;
       clearCubes();
+      sim?.clear();
       statusEl.textContent = 'AR ended. Tap Start AR to try again.';
     });
   } catch (err) {
@@ -182,7 +229,8 @@ startBtn.onclick = async () => {
 stopBtn.onclick = () => renderer.xr.getSession()?.end();
 clearBtn.onclick = () => {
   clearCubes();
-  statusEl.textContent = 'Cleared. Tap inside an outline.';
+  sim?.clear();
+  statusEl.textContent = 'Cleared. Tap inside a shaded area.';
 };
 
 // ---------- 7. Handling a tap ----------
@@ -202,19 +250,33 @@ async function onTap(event) {
 
   const hit = pickPlane(origin, direction, planes.planes);
   if (!hit) {
-    statusEl.textContent = 'No plane there. Tap inside an outline.';
+    statusEl.textContent = 'No surface there. Tap inside a shaded area.';
     return;
   }
   planes.select(hit.plane);
 
-  if (modeSelect.value === 'identify') await identifyMaterial(event.frame, hit);
-  else if (modeSelect.value === 'place') await placeCube(event.frame, hit);
-  else await collectSample(hit, modeSelect.value);
+  const [action, label] = modeSelect.value.split(':');
+  if (action === 'identify') await identifyMaterial(event.frame, hit);
+  else if (action === 'pour') pourParticles(hit, direction);
+  else if (action === 'place') await placeCube(event.frame, hit);
+  else if (action === 'set') setMaterialByHand(hit, label);
+  else if (action === 'collect') await collectSample(hit, label);
+}
+
+// Works without the LLM, and also corrects a wrong LLM answer.
+function setMaterialByHand(hit, label) {
+  const m = getMaterial(label);
+  planes.setMaterial(hit.plane, label, m.color);
+  statusEl.textContent = `Set to ${label}: friction ${m.friction}, bounce ${m.restitution}, ` +
+    `damping ${m.damping}. Now choose "Pour particles".`;
 }
 
 // Builds the fallback matrix used when anchors are unavailable.
 function fallbackMatrix(hit) {
-  return planes.planes.get(hit.plane).matrix.clone()
+  const rec = planes.planes.get(hit.plane);
+  // ARCore may have dropped or merged the plane while we waited for the LLM.
+  if (!rec) return new THREE.Matrix4().makeTranslation(hit.point.x, hit.point.y, hit.point.z);
+  return rec.matrix.clone()
     .multiply(new THREE.Matrix4().makeTranslation(hit.local.x, 0, hit.local.z));
 }
 
@@ -315,6 +377,7 @@ async function collectSample(hit, label) {
 
 // ---------- 8. Frame loop ----------
 let lastStatusUpdate = 0;
+let perfFrames = 0, perfTime = 0;
 const pendingPlacements = [];   // objects waiting to be anchored inside a frame callback
 renderer.setAnimationLoop((time, frame) => {
   if (frame) {
@@ -328,6 +391,24 @@ renderer.setAnimationLoop((time, frame) => {
     planes.update(frame, refSpace);
     for (const obj of placedCubes) obj.update(frame, refSpace);   // follow each anchor
     capture.processFrame(frame, refSpace);                         // fulfil pending crops
+
+    // Particles: send the current surfaces to the GPU, simulate, and update what is drawn.
+    if (sim) {
+      if (sim.active) sim.setPlanes(planes.forSimulation(getMaterial));
+      sim.advance(time);
+      const viewport = renderer.xr.getCamera().cameras[0]?.viewport;
+      particles.update(sim.latest, viewport?.w || renderer.domElement.height);
+    }
+
+    // Frame rate and GPU time, once a second.
+    perfFrames++;
+    if (time - perfTime > 1000) {
+      const fps = Math.round(perfFrames * 1000 / (time - perfTime));
+      perfEl.textContent = sim?.active
+        ? `${fps} fps · ${sim.count.toLocaleString()} particles · GPU step + copy back ${sim.roundTripMs.toFixed(1)} ms`
+        : `${fps} fps`;
+      perfFrames = 0; perfTime = time;
+    }
 
     // Until something is selected, show how many planes we see (twice a second, not every frame).
     if (!planes.selected && !identifying && time - lastStatusUpdate > 500) {
@@ -360,6 +441,7 @@ window.addEventListener('resize', () => {
 
 refreshCounts();
 isARSupported().then((ok) => {
+  if (ok) setUpParticles();
   startBtn.disabled = !ok;
   statusEl.textContent = ok
     ? 'Ready. Enter your Gemini key, tap Load models, then Start AR.'

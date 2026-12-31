@@ -119,9 +119,33 @@ export class PlaneTracker {
     }
   }
 
+  // The surfaces as plain data for the particle simulator, most important first:
+  // the tapped plane, then the biggest ones (the simulator has room for a limited number).
+  forSimulation(getMaterial) {
+    const list = [];
+    for (const [plane, rec] of this.planes) {
+      list.push({
+        matrix: rec.matrix,
+        polygon: rec.polygon,
+        material: getMaterial(rec.material?.label),
+        rank: plane === this.selected ? Infinity : polygonArea(rec.polygon),
+      });
+    }
+    return list.sort((a, b) => b.rank - a.rank);
+  }
+
   count() {
     let horizontal = 0;
     for (const rec of this.planes.values()) if (rec.orientation === 'horizontal') horizontal++;
     return { total: this.planes.size, horizontal };
   }
+}
+
+// Shoelace formula: the area of any flat polygon from its corners, in square metres.
+function polygonArea(poly) {
+  let sum = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    sum += poly[j].x * poly[i].z - poly[i].x * poly[j].z;
+  }
+  return Math.abs(sum) / 2;
 }

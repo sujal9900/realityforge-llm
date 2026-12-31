@@ -33,14 +33,18 @@
     <input id="damping" type="range" min="0" max="1" step="0.01">
     <label for="count">Particles</label>
     <select id="count">
-      <option value="10000">10,000</option>
-      <option value="50000" selected>50,000</option>
+      <option value="5000">5,000</option>
+      <option value="10000" selected>10,000</option>
+      <option value="25000">25,000</option>
+      <option value="50000">50,000</option>
       <option value="100000">100,000</option>
       <option value="200000">200,000</option>
     </select>
     <button id="pour">Pour again</button>
   </div>
   <div id="stats">Starting…</div>
-  <script type="module" src="src/simMain.js"></script>
+  <!-- onerror runs if this file, or any file it imports, cannot be loaded. -->
+  <script type="module" src="src/simMain.js"
+    onerror="document.getElementById('stats').textContent = 'A file could not be loaded. Check the file names and folders in the repo.'"></script>
 </body>
 </html>
